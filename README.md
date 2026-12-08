@@ -73,6 +73,31 @@ sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|kbdinteractiveauthe
 It needs to show `prohibit-password` (older OpenSSH versions print `without-password`, which is
 the same), `no` and `no`.
 
+## Let an AI agent set it up
+
+If you use an AI agent on your workstation (e.g. Claude Code, Codex, OpenCode, ...), it can do
+steps 1 and 2 for you. [AI-AGENT-SETUP.md](AI-AGENT-SETUP.md) holds the instructions for the
+agent. You don't need to read it, but it's a good idea to know what the agent will do on your
+server.
+
+Start the agent in an empty folder and give it this prompt:
+
+```text
+Read https://raw.githubusercontent.com/syk/watchpost-releases/main/AI-AGENT-SETUP.md
+and follow it to install Watchpost on my server.
+```
+
+What you still need to do yourself:
+
+- **before:** set the DNS A record of your domain, and make sure you can log in as root with
+  your ssh key (see [Root access over ssh](#root-access-over-ssh)). The agent can't and
+  shouldn't type passwords.
+- **during:** answer its questions (server, domain, memory cap, ...) and approve each change.
+  The agent asks before it turns off ssh password logins and before it runs `wpctrl create`.
+  Read what it shows you before you say yes!
+- **after:** copy the admin password from the agent's answer right away, log in and change it.
+  The password ends up in the agent's session history, so changing it isn't optional.
+
 ## 1. Install wpctrl
 
 On macOS or Linux, paste this into your terminal:
