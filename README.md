@@ -13,24 +13,50 @@ Let's Encrypt certificate.
 
 What you need:
 
-- a server with Ubuntu or Debian and root access over ssh, with an ssh key (see
-  [Root access over ssh](#root-access-over-ssh))
+- a server with Ubuntu or Debian and ssh access as root or as a user with passwordless sudo,
+  with an ssh key (see [Root or sudo over ssh](#root-or-sudo-over-ssh))
 - a domain (or subdomain) for each environment, with its DNS A record pointing at the server
 - at least 512 MB RAM on the server for one environment
 
 Nothing else needs to be installed on the server. `wpctrl` installs Docker, Caddy, swap and the
 firewall itself.
 
-### Root access over ssh
+### Root or sudo over ssh
 
-`wpctrl` logs in as `root`. It doesn't support `sudo`: a normal user with sudo rights won't
-work, `wpctrl create` stops with "setup needs root".
+`wpctrl` needs root rights on the server. It gets them in one of two ways:
 
-Because of that, root login needs to be protected properly. Allow it with an ssh key only, never
-with a password. If you didn't set this up when you created the server, do it before the first
+- **root:** it logs in as `root`.
+- **sudo** (wpctrl 1.8.0 and newer): it logs in as your own user (e.g. `deploy`) and runs every
+  command on the server with `sudo`. The user needs passwordless sudo (NOPASSWD), because
+  `wpctrl` sends its script and data (images, backups) over stdin, not a password. If sudo asks
+  for a password, `wpctrl` stops with "needs root or passwordless sudo".
+
+`wpctrl` takes the user from what you enter at `wpctrl create` (or from your ssh alias): `root`
+means root, anything else means sudo. An older `wpctrl` only works with root, so run
+`wpctrl update` first.
+
+Be aware: the sudo user is root-equivalent too. `wpctrl` runs arbitrary commands as root, so the
+sudoers rule can't be narrowed down. What you gain with sudo is `PermitRootLogin no`, a personal
+account per admin and sudo's log in the journal, not least privilege.
+
+Either way, the login needs to be protected properly. Allow it with an ssh key only, never with
+a password. If you didn't set this up when you created the server, do it before the first
 `wpctrl create`:
 
-**copy your key to the server**
+**create the sudo user** (only for sudo; on the server, as root)
+
+```sh
+useradd -m -s /bin/bash deploy
+install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+echo 'ssh-ed25519 AAAA... you@workstation' > /home/deploy/.ssh/authorized_keys   # your public key
+chown deploy: /home/deploy/.ssh/authorized_keys
+echo 'deploy ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/wpctrl && chmod 440 /etc/sudoers.d/wpctrl
+visudo -cf /etc/sudoers.d/wpctrl
+```
+
+The user gets no password, so it can only log in with the key.
+
+**copy your key to the server** (only for root)
 
 ```sh
 ssh-copy-id root@203.0.113.10
@@ -42,15 +68,16 @@ uses your normal `ssh`, so `~/.ssh/config`, aliases and the agent work as usual.
 **test the key login**
 
 ```sh
-ssh root@203.0.113.10 true
+ssh root@203.0.113.10 true                # root
+ssh deploy@203.0.113.10 sudo -n true      # sudo
 ```
 
-It needs to work without asking for the root password. If not, stop here! Otherwise, you lock
+It needs to work without asking for any password. If not, stop here! Otherwise, you lock
 yourself out in the next step.
 
 **turn off password logins**
 
-On the server, as root:
+On the server, as root (`sudo -i` for the sudo user):
 
 ```sh
 cat > /etc/ssh/sshd_config.d/10-key-only.conf <<'EOF'
@@ -60,6 +87,8 @@ KbdInteractiveAuthentication no
 EOF
 sshd -t && systemctl reload ssh
 ```
+
+With a sudo user, write `PermitRootLogin no` instead: root can't log in over ssh at all then.
 
 The file name starts with `10-` on purpose: sshd takes the first value it reads, and some cloud
 images ship a `50-cloud-init.conf` with `PasswordAuthentication yes`. Keep your current ssh
@@ -71,7 +100,7 @@ sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|kbdinteractiveauthe
 ```
 
 It needs to show `prohibit-password` (older OpenSSH versions print `without-password`, which is
-the same), `no` and `no`.
+the same) or `no` for root login, and `no` and `no` for the other two.
 
 ## Let an AI agent set it up
 
@@ -89,9 +118,9 @@ and follow it to install Watchpost on my server.
 
 What you still need to do yourself:
 
-- **before:** set the DNS A record of your domain, and make sure you can log in as root with
-  your ssh key (see [Root access over ssh](#root-access-over-ssh)). The agent can't and
-  shouldn't type passwords.
+- **before:** set the DNS A record of your domain, and make sure you can log in as root (or
+  your sudo user) with your ssh key (see [Root or sudo over ssh](#root-or-sudo-over-ssh)).
+  The agent can't and shouldn't type passwords.
 - **during:** answer its questions (server, domain, memory cap, ...) and approve each change.
   The agent asks before it turns off ssh password logins and before it runs `wpctrl create`.
   Read what it shows you before you say yes!
@@ -149,7 +178,7 @@ wpctrl create prod
 `wpctrl` asks for:
 
 - the server (IP, host name or an alias from your `~/.ssh/config`)
-- the ssh user (usually `root`)
+- the ssh user (`root`, or your sudo user)
 - the domain
 - the memory cap for the container (e.g. `512m`)
 
@@ -306,8 +335,8 @@ Without `--purge`, `wpctrl create staging` brings it back with its data.
 
 ## Security notes
 
-- `wpctrl` needs root over ssh. Allow it with a key only, no password logins (see
-  [Root access over ssh](#root-access-over-ssh)).
+- `wpctrl` needs root over ssh, or a user with passwordless sudo. Allow the login with a key
+  only, no password logins (see [Root or sudo over ssh](#root-or-sudo-over-ssh)).
 - The server only opens ssh, 80 and 443. Caddy uses TLS 1.3 only.
 - The server never talks to GitHub. Releases are downloaded on your workstation, checked and
   then copied to the server.

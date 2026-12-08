@@ -22,8 +22,9 @@ own domain, database and admin user, behind Caddy with a Let's Encrypt certifica
   passwords and the encryption key.
 - The admin password is printed once during setup. Give it to the user in your reply, once.
   Never write it to a file, a note, your memory or a commit, and never repeat it later.
-- `wpctrl` logs in as `root` and has no `sudo` support. Don't try to work around this with
-  sudo, a different user or by editing remote scripts.
+- `wpctrl` logs in as `root`, or as a user with passwordless sudo (wpctrl 1.8.0 and newer).
+  Never create users, change sudoers or give a user sudo rights yourself; that's the user's job.
+  Don't edit `wpctrl`'s remote scripts to work around anything.
 - Don't pipe downloads into a shell without reading them first.
 - `create` and `deploy` take several minutes. Use a command timeout of at least 15 minutes.
 
@@ -35,7 +36,7 @@ Ask the user for these, in one message:
 | --- | --- | --- |
 | environment name | `prod` | `a-z`, `0-9`, `-`, starts with a letter, max. 20 characters |
 | server | `203.0.113.10` | IP, host name or an alias from `~/.ssh/config` |
-| ssh user | `root` | must be root (or an ssh alias that sets `User root`) |
+| ssh user | `root` or `deploy` | root, or a user with passwordless sudo (NOPASSWD); an ssh alias can set it |
 | domain | `watchpost.example.com` | its DNS A record must point at the server |
 | memory cap | `512m` | default: `512m` for `prod`, else `256m`; at least `192m` |
 
@@ -77,16 +78,24 @@ Check:
 wpctrl version
 ```
 
-## 4. Check root login with an ssh key
+With a sudo user, it needs to be 1.8.0 or newer. Older versions only work as root; run
+`wpctrl update` (after the user agrees).
+
+## 4. Check the ssh login with a key
+
+The examples from here on use `root@203.0.113.10`. For a sudo user, use e.g.
+`deploy@203.0.113.10` and the "sudo" variants.
 
 ```sh
-ssh -o BatchMode=yes -o ConnectTimeout=15 root@203.0.113.10 true
+ssh -o BatchMode=yes -o ConnectTimeout=15 root@203.0.113.10 true            # root
+ssh -o BatchMode=yes -o ConnectTimeout=15 deploy@203.0.113.10 sudo -n true  # sudo
 ```
 
-`BatchMode=yes` makes ssh fail instead of asking for a password. If it fails, stop. You can't
-type passwords and shouldn't. Tell the user to set up key login themselves (README section
-"Root access over ssh", e.g. `ssh-copy-id root@203.0.113.10`) and to come back when it works.
-If the key has a passphrase, the user needs to load it into the ssh agent first.
+`BatchMode=yes` makes ssh fail instead of asking for a password, and `sudo -n` does the same for
+sudo. If it fails, stop. You can't type passwords and shouldn't. Tell the user to set up key
+login (and for a sudo user, passwordless sudo) themselves, as in the README section "Root or
+sudo over ssh", and to come back when it works. If the key has a passphrase, the user needs to
+load it into the ssh agent first.
 
 ## 5. Turn off password logins on the server
 
@@ -94,35 +103,39 @@ Check what sshd allows right now:
 
 ```sh
 ssh root@203.0.113.10 "sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication) '"
+ssh deploy@203.0.113.10 "sudo -n sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication) '"
 ```
 
-If it shows `prohibit-password` (or `without-password`), `no` and `no`, skip to step 6.
+If it shows `prohibit-password` (or `without-password`) or `no` for root login, and `no` and
+`no` for the other two, skip to step 6.
 
-Otherwise, tell the user that root can still log in with a password and ask whether you may
-switch that off. Explain that this only blocks password logins, and that step 4 proved their key
-works. If they say no, note it in your final summary and go on with step 6.
+Otherwise, tell the user that password logins are still possible and ask whether you may switch
+them off. Explain that this only blocks password logins, and that step 4 proved their key works.
+With a sudo user, also offer `PermitRootLogin no` (no root login over ssh at all) instead of
+`prohibit-password`, and let them choose. If they say no, note it in your final summary and go
+on with step 6.
 
-If they say yes:
+If they say yes (replace `prohibit-password` with `no` if they chose that):
 
 ```sh
-ssh root@203.0.113.10 "cat > /etc/ssh/sshd_config.d/10-key-only.conf <<'EOF'
-PermitRootLogin prohibit-password
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-EOF
-sshd -t && systemctl reload ssh"
+# root
+ssh root@203.0.113.10 "printf '%s\n' 'PermitRootLogin prohibit-password' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' > /etc/ssh/sshd_config.d/10-key-only.conf && sshd -t && systemctl reload ssh"
+# sudo
+ssh deploy@203.0.113.10 "printf '%s\n' 'PermitRootLogin no' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' | sudo -n tee /etc/ssh/sshd_config.d/10-key-only.conf >/dev/null && sudo -n sshd -t && sudo -n systemctl reload ssh"
 ```
 
 - The `10-` prefix matters: sshd takes the first value it reads, and some cloud images ship a
   `50-cloud-init.conf` with `PasswordAuthentication yes`.
 - If `sshd -t` reports an error, remove the file again
-  (`rm /etc/ssh/sshd_config.d/10-key-only.conf`), don't reload, and tell the user.
+  (`rm /etc/ssh/sshd_config.d/10-key-only.conf`, with `sudo -n` for a sudo user), don't
+  reload, and tell the user.
 - If `systemctl reload ssh` fails because the unit is called `sshd`, use `systemctl reload sshd`.
 
 Then open a **new** connection and check both, the login and the settings:
 
 ```sh
 ssh -o BatchMode=yes root@203.0.113.10 "sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication) '"
+ssh -o BatchMode=yes deploy@203.0.113.10 "sudo -n sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication) '"
 ```
 
 If the new connection fails, tell the user right away. They may need the provider's web console
@@ -145,7 +158,8 @@ Changes      installs swap (2 GB), Docker, ufw (opens ssh, 80, 443) and Caddy wh
 wpctrl create prod --server 203.0.113.10 --user root --domain watchpost.example.com --memory 512m --deploy --yes
 ```
 
-For an ssh alias, pass the alias as `--server` and leave out `--user`.
+For a sudo user, pass it as `--user` (e.g. `--user deploy`). For an ssh alias, pass the alias as
+`--server` and leave out `--user`.
 
 `wpctrl` saves the configuration to `~/.config/wpctrl/wpctrl.yaml`. If the environment name
 already exists there, it stops; ask the user what they want instead of editing the file.
@@ -169,7 +183,8 @@ can be slow). If it still fails, show the user the error output.
 Tell the user, short:
 
 - the URL, and that they need to log in with the admin password and change it
-- whether password logins over ssh are off (step 5), or still on because they said no
+- whether password logins over ssh are off (step 5), or still on because they said no, and
+  whether root can still log in over ssh
 - that backups stay on the server and they should copy them off regularly:
   `wpctrl backup all --fetch`
 - that the encryption key `/data/.secret_key` (in the environment's volume) is not part of
