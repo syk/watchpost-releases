@@ -13,12 +13,65 @@ Let's Encrypt certificate.
 
 What you need:
 
-- a server with Ubuntu or Debian and root access over ssh
+- a server with Ubuntu or Debian and root access over ssh, with an ssh key (see
+  [Root access over ssh](#root-access-over-ssh))
 - a domain (or subdomain) for each environment, with its DNS A record pointing at the server
 - at least 512 MB RAM on the server for one environment
 
 Nothing else needs to be installed on the server. `wpctrl` installs Docker, Caddy, swap and the
 firewall itself.
+
+### Root access over ssh
+
+`wpctrl` logs in as `root`. It doesn't support `sudo`: a normal user with sudo rights won't
+work, `wpctrl create` stops with "setup needs root".
+
+Because of that, root login needs to be protected properly. Allow it with an ssh key only, never
+with a password. If you didn't set this up when you created the server, do it before the first
+`wpctrl create`:
+
+**copy your key to the server**
+
+```sh
+ssh-copy-id root@203.0.113.10
+```
+
+Use a key with a passphrase (and the ssh agent, so you don't type it all the time). `wpctrl`
+uses your normal `ssh`, so `~/.ssh/config`, aliases and the agent work as usual.
+
+**test the key login**
+
+```sh
+ssh root@203.0.113.10 true
+```
+
+It needs to work without asking for the root password. If not, stop here! Otherwise, you lock
+yourself out in the next step.
+
+**turn off password logins**
+
+On the server, as root:
+
+```sh
+cat > /etc/ssh/sshd_config.d/10-key-only.conf <<'EOF'
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+EOF
+sshd -t && systemctl reload ssh
+```
+
+The file name starts with `10-` on purpose: sshd takes the first value it reads, and some cloud
+images ship a `50-cloud-init.conf` with `PasswordAuthentication yes`. Keep your current ssh
+session open and check from a second terminal that the key login still works. Then check the
+active settings:
+
+```sh
+sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication) '
+```
+
+It needs to show `prohibit-password` (older OpenSSH versions print `without-password`, which is
+the same), `no` and `no`.
 
 ## 1. Install wpctrl
 
@@ -228,6 +281,8 @@ Without `--purge`, `wpctrl create staging` brings it back with its data.
 
 ## Security notes
 
+- `wpctrl` needs root over ssh. Allow it with a key only, no password logins (see
+  [Root access over ssh](#root-access-over-ssh)).
 - The server only opens ssh, 80 and 443. Caddy uses TLS 1.3 only.
 - The server never talks to GitHub. Releases are downloaded on your workstation, checked and
   then copied to the server.
