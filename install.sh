@@ -43,10 +43,12 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-# GitHub lists releases newest first; the first wpctrl-vX.Y.Z is the newest.
+# The highest wpctrl-vX.Y.Z, not the first listed: GitHub sorts releases with the same
+# created_at by tag name as text (wpctrl-v1.9.1 before wpctrl-v1.10.0).
 curl -fsSL -H 'Accept: application/vnd.github+json' "$api/repos/$repo/releases?per_page=100" -o "$tmp/releases.json" ||
 	die "can't list the releases of github.com/$repo"
-tag=$(grep -o '"tag_name": *"wpctrl-v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*"' "$tmp/releases.json" | head -n 1 | sed 's/.*"\(wpctrl-v[^"]*\)"/\1/')
+tag=$(grep -o '"tag_name": *"wpctrl-v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*"' "$tmp/releases.json" |
+	sed 's/.*"wpctrl-v\([^"]*\)"/\1/' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | sed 's/^/wpctrl-v/')
 [ -n "$tag" ] || die "no wpctrl release in github.com/$repo yet"
 
 echo "Downloading $bin ${tag#wpctrl-} from github.com/$repo"
